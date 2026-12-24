@@ -1,101 +1,72 @@
-# ![SuperChat Messenger · P2P и ретрансляция](docs/header.svg)
+# ![SuperChat Messenger · P2P and relay](docs/header.svg)
 
-**Терминальный мессенджер на Python для обмена сообщениями и файлами.**
+**Exchange messages and files from a Python terminal.**
 
-[Установка](#установка) · [Отправка файлов](#отправка-файлов) · [Архитектура](PROJECT.md) · [Проверки](#проверки) · [План развития](ROADMAP.md)
+[Installation](#installation) · [File transfers](#file-transfers) · [Architecture](PROJECT.md) · [Tests](#tests) · [Roadmap](ROADMAP.md)
 
-Интерфейс работает на urwid, для хранения данных используется SQLite. Клиенты пытаются соединиться напрямую по IP. Если это невозможно, сообщения передаёт промежуточный сервер.
-
-| Режим | Маршрут |
-| --- | --- |
-| P2P | Отправитель → получатель |
-| Relay | Отправитель → сервер → получатель |
-
-Оба режима поддерживают зашифрованные файлы до **10 МиБ**. Локальные проверки охватывают обмен сообщениями и файлами, а также отказ транспорта.
+SuperChat uses urwid for the terminal interface and SQLite for local storage. Clients first try a direct IP connection. If that fails, they send messages through a relay. Both routes support encrypted attachments up to **10 MiB**.
 
 > [!IMPORTANT]
-> Это прототип. Проверки личности собеседника, подтверждений доставки и офлайн-очереди пока нет.
+> This prototype does not verify peer keys, sign messages or prevent registration impersonation on the relay. It lacks delivery receipts and an offline queue. It does not implement the Signal protocol.
 
-## Установка
+## Installation
 
-### 1. Запуск сервера
-Вам не нужно клонировать репозиторий, если у вас установлен **Docker**. Сервер опубликован в реестре GitHub. Достаточно выполнить одну команду:
+### Relay server
+
+With Docker installed, start the published image and allow incoming TCP traffic on port 8888 for the intended clients.
 
 ```bash
 docker run -d -p 8888:8888 --name superchat-server ghcr.io/art9762/superchat:latest
 ```
-*(Убедитесь, что порт 8888 открыт в вашем файрволе для входящих TCP-соединений).*
 
-**Обновление сервера:**
-Если вышло обновление и вы хотите переустановить сервер, выполните эти 3 команды:
+To upgrade, pull the latest image and replace the existing container. This interrupts active connections.
+
 ```bash
 docker pull ghcr.io/art9762/superchat:latest
 docker rm -f superchat-server
 docker run -d -p 8888:8888 --name superchat-server ghcr.io/art9762/superchat:latest
 ```
 
----
+### Client
 
-### 2. Установка клиента
-Клиенту не нужен Docker. Для установки скопируйте и выполните **одну команду** в вашем терминале (убедитесь, что у вас установлен `Python 3` и `Git`):
+Install Python 3 and Git. Review the [macOS and Linux installer](install.sh) or [Windows installer](install.ps1) before executing downloaded code. The scripts install into `~/.superchat`, create an isolated Python environment, install dependencies and expose the `superchat` command.
 
-**Для MacOS и Linux (bash/zsh):**
+**macOS and Linux**
+
 ```bash
-curl -sSL https://raw.githubusercontent.com/art9762/SuperChat/main/install.sh | bash
+curl -fsSLO https://raw.githubusercontent.com/art9762/SuperChat/main/install.sh
+bash install.sh
 ```
 
-**Для Windows (PowerShell):**
-Откройте PowerShell и вставьте команду:
+**Windows PowerShell**
+
 ```powershell
-iwr -useb https://raw.githubusercontent.com/art9762/SuperChat/main/install.ps1 | iex
+Invoke-WebRequest https://raw.githubusercontent.com/art9762/SuperChat/main/install.ps1 -OutFile install.ps1
+.\install.ps1
 ```
 
-Скрипт автоматически:
-- Скачает мессенджер в `~/.superchat`.
-- Настроит изолированное Python окружение.
-- Установит все зависимости.
-- Создаст исполняемую команду.
+For a custom relay, set `SERVER_HOST` and `SERVER_PORT` in [client/ui.py](client/ui.py) before launching. Start the client with `superchat`.
 
-После установки вы сможете запускать мессенджер из любого места простой командой:
-```bash
-superchat
-```
+## File transfers
 
-### Отправка файлов
-Файлы и изображения шифруются гибридной схемой RSA + Fernet перед передачей.
-Чтобы отправить собеседнику файл, напишите в поле ввода команду `/send` и путь к вашему файлу:
+Enter `/send` followed by a local path in the message box.
+
 ```
 /send /Users/myname/Desktop/photo.jpg
 ```
-Полученные файлы автоматически сохраняются в папку `~/.superchat/downloads/`.
 
-Размер одного файла — до **10 МиБ включительно**, как для P2P, так и для relay. Обновите оба клиента и сервер: старые версии используют сетевой предел около 64 КиБ и не поддерживают такие вложения. Новый предел одной строки протокола — 32 МиБ с учётом шифрования и Base64.
+The client uses RSA and Fernet for file transfers. Received files go to `~/.superchat/downloads/`.
 
-Входящее имя принимается только как имя файла, без каталогов. Уже существующие файлы и символические ссылки не перезаписываются: повторное вложение сохраняется как `name (1).ext`, затем `name (2).ext`. Некорректные имена, Base64 и вложения сверх лимита отклоняются.
+- **Limits.** Both clients and the relay must be up to date. Older versions have a network limit of about 64 KiB. Current versions allow 10 MiB per file and 32 MiB per protocol line including encryption and Base64.
+- **Names.** Incoming paths are reduced to filenames. Existing files and symbolic links are preserved. Duplicates become `name (1).ext`, then `name (2).ext`. Invalid names, malformed Base64 and oversized files are rejected.
+- **Delivery.** A local failure appears in the UI without adding a sent entry to history. Success means the transport accepted the data. The recipient may still be offline or unable to decrypt it.
+- **Timeouts.** Direct connections have five seconds to connect and writes have 30 seconds to complete. A stalled peer triggers relay fallback. A stuck close is aborted after one second. A relay timeout fails the send and resets the connection.
 
-При локальной ошибке отправки интерфейс сообщает о ней, а сообщение не добавляется в историю как отправленное. Успешная отправка означает передачу данных в P2P-соединение или релей; протокол пока не подтверждает получение/расшифровку адресатом и не хранит очередь для офлайн-пользователей.
+## Local builds
 
-P2P-подключение ограничено 5 секундами, запись в транспорт — 30 секундами. Если P2P-собеседник перестаёт читать, клиент закрывает соединение и пробует relay. Зависшее закрытие принудительно прерывается через секунду. При таймауте relay отправка завершается ошибкой и соединение пересоздаётся.
+Run `make build-amd64` for x86-64 Linux or `make build-arm64` for Apple Silicon and 64-bit Raspberry Pi systems. See the [Makefile](Makefile) for the image targets.
 
-*Адрес подключения задаётся константами `SERVER_HOST` и `SERVER_PORT` в `client/ui.py`; для собственного сервера измените их перед запуском. Тесты используют только `127.0.0.1`, временную БД, временные ключи и созданные для проверки файлы.*
-
-Шифрование не заменяет проверку личности: в текущем протоколе нет проверки ключей собеседника, подписи отправителя и защиты от подмены регистрации на релей-сервере. Схема не является протоколом Signal.
-
----
-
-## Разработка и локальная сборка
-Если вы хотите собрать Docker образ сервера самостоятельно (из исходников), мы предусмотрели скрипты в `Makefile`. Так как образ мульти-архитектурный, вы можете собрать его под свой ПК или сервер:
-
-- Для сборки образа под сервер Linux/Ubuntu (x86_64 / amd64):
-  ```bash
-  make build-amd64
-  ```
-- Для сборки образа под Apple Silicon Mac / Raspberry Pi (arm64):
-  ```bash
-  make build-arm64
-  ```
-
-## Проверки
+## Tests
 
 ```bash
 python3 -m venv .venv
@@ -103,4 +74,4 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-На Windows используйте `.venv\Scripts\python.exe`. Проверки включают настоящий обмен зашифрованными файлами 256 КиБ по P2P и через локальный релей, а также предельный файл 10 МиБ через relay. Публичный сервер и личные файлы не используются.
+On Windows, use `.venv\Scripts\python.exe`. Tests use loopback, temporary keys, a temporary database and generated files. They transfer encrypted 256 KiB files over direct and relay connections and a 10 MiB file through the local relay. No public server or personal files are needed.
