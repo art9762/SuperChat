@@ -1,4 +1,4 @@
-# SuperChat Messenger
+# ![SuperChat Messenger · P2P и ретрансляция](docs/header.svg)
 
 **Терминальный мессенджер на Python для обмена сообщениями и файлами.**
 
